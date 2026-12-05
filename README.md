@@ -92,7 +92,7 @@ credenciales, cookie `HttpOnly`/`SameSite=Lax`/`Max-Age`, `/current` con y sin
 cookie, token manipulado y expirado, logout, registro de las estrategias de
 Passport, autorización 401/403, creación de eventos por rol, ruta admin de
 usuarios, propiedad de eventos (organizer propio vs admin), errores 400 por
-datos inválidos, 404 por evento inexistente, 401/403, paginación de eventos y
+datos inválidos, 404 por evento inexistente, paginación de eventos y
 validaciones de ambos modelos. Los tests levantan un MongoDB efímero con
 `mongodb-memory-server`; no requieren una base local.
 

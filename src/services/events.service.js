@@ -39,3 +39,78 @@ export async function getEvents(query = {}) {
   const events = await eventsRepository.findAll(pagination);
   return events.map(toPublicEvent);
 }
+
+const EVENT_FIELDS = [
+  "title",
+  "description",
+  "date",
+  "capacity",
+  "location",
+  "status",
+];
+
+function pickEventFields(input) {
+  const data = {};
+  for (const field of EVENT_FIELDS) {
+    if (input?.[field] !== undefined) data[field] = input[field];
+  }
+  return data;
+}
+
+function isOwner(event, actor) {
+  return (
+    event.organizer !== null &&
+    event.organizer !== undefined &&
+    String(event.organizer) === String(actor.id)
+  );
+}
+
+export function assertCanManageEvent(event, actor) {
+  if (actor?.role === "admin") return;
+  if (!isOwner(event, actor)) {
+    throw httpError(403, "No tenés permisos para realizar esta acción");
+  }
+}
+
+async function findEventOr404(id) {
+  const event = await eventsRepository.findById(id);
+  if (!event) {
+    throw httpError(404, "Evento no encontrado");
+  }
+  return event;
+}
+
+/**
+ * Crea un evento a nombre del usuario autenticado. El organizer del body
+ * se ignora: siempre se toma del JWT.
+ */
+export async function createEvent(input, actor) {
+  const data = pickEventFields(input);
+  data.organizer = actor.id;
+  const event = await eventsRepository.createEvent(data);
+  return toPublicEvent(event);
+}
+
+/**
+ * Modifica un evento. Organizer solo si es propio; admin cualquiera.
+ */
+export async function updateEvent(id, input, actor) {
+  const event = await findEventOr404(id);
+  assertCanManageEvent(event, actor);
+  const updated = await eventsRepository.updateEvent(
+    id,
+    pickEventFields(input),
+  );
+  return toPublicEvent(updated);
+}
+
+/**
+ * Elimina un evento con la misma regla de propiedad que la modificación.
+ */
+export async function deleteEvent(id, actor) {
+  const event = await findEventOr404(id);
+  assertCanManageEvent(event, actor);
+  await eventsRepository.deleteEvent(id);
+  return toPublicEvent(event);
+}
+

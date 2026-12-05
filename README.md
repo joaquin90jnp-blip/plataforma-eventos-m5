@@ -6,16 +6,18 @@ variables de entorno y separación por capas). La segunda sumó el registro
 seguro de usuarios (validación, email normalizado, bcrypt, MongoDB) y el
 modelado de eventos con persistencia real detrás del DAO. La tercera completó
 la autenticación: login con bcrypt, JWT firmado con una clave secreta, cookie
-`HttpOnly`, ruta protegida `/current` y logout. Esta cuarta pre-entrega
-refactoriza esa autenticación con **Passport.js**: las estrategias `register`,
-`login` y `current` viven centralizadas en `src/config/passport.config.js`, sin
-cambiar el contrato externo de la API.
+`HttpOnly`, ruta protegida `/current` y logout. La cuarta refactorizó esa
+autenticación con **Passport.js**: las estrategias `register`, `login` y
+`current` viven centralizadas en `src/config/passport.config.js`, sin cambiar el
+contrato externo de la API. Esta quinta pre-entrega suma **roles y
+autorización**: matriz de permisos, middleware reutilizable y validación de
+propiedad de los eventos, diferenciando 401 (sin sesión) de 403 (sin permiso).
 
 ## Temática
 
 Plataforma de eventos e inscripciones: difusión de eventos, gestión de cupos y
-registro de participantes. Las próximas entregas incorporan roles, autorización
-por recurso, inscripciones y estrategias externas de Passport.
+registro de participantes. Las próximas entregas incorporan inscripciones,
+control de cupos y estrategias externas de Passport.
 
 ## Tecnologías
 
@@ -38,8 +40,8 @@ por recurso, inscripciones y estrategias externas de Passport.
 ## Instalación
 
 ```bash
-git clone https://github.com/joaquin90jnp-blip/plataforma-eventos-m4.git
-cd plataforma-eventos-m4
+git clone https://github.com/joaquin90jnp-blip/plataforma-eventos-m5.git
+cd plataforma-eventos-m5
 npm install
 ```
 
@@ -84,13 +86,14 @@ npm test
 
 Cubre salud y eventos (GET desde MongoDB), validación del puerto y de la
 conexión, JSON inválido, registro, login, JWT, cookie, ruta protegida y logout.
-Incluye 73 tests: registro y normalización de email, duplicados y rol forzado,
+Incluye 86 tests: registro y normalización de email, duplicados y rol forzado,
 contraseña hasheada, login correcto e incorrecto, mensaje genérico de
 credenciales, cookie `HttpOnly`/`SameSite=Lax`/`Max-Age`, `/current` con y sin
 cookie, token manipulado y expirado, logout, registro de las estrategias de
-Passport, paginación de eventos y validaciones de ambos modelos. Los tests
-levantan un MongoDB efímero con `mongodb-memory-server`; no requieren una base
-local.
+Passport, autorización 401/403, creación de eventos por rol, ruta admin de
+usuarios, propiedad de eventos (organizer propio vs admin), paginación de
+eventos y validaciones de ambos modelos. Los tests levantan un MongoDB efímero
+con `mongodb-memory-server`; no requieren una base local.
 
 El workflow `.github/workflows/tests.yml` corre la suite en cada push y pull
 request.
@@ -108,20 +111,23 @@ proyecto-eventos/
 │   │   └── passport.config.js      # estrategias register, login y current
 │   ├── routes/
 │   │   ├── health.router.js
-│   │   ├── events.router.js
-│   │   └── sessions.router.js      # delega en Passport y logout directo
+│   │   ├── events.router.js        # GET público; POST/PATCH/DELETE protegidos
+│   │   ├── sessions.router.js      # delega en Passport y logout directo
+│   │   └── users.router.js         # GET /api/users solo admin
 │   ├── controllers/
 │   │   ├── health.controller.js
 │   │   ├── events.controller.js
-│   │   └── sessions.controller.js  # genera el JWT y setea/borra la cookie
+│   │   ├── sessions.controller.js  # genera el JWT y setea/borra la cookie
+│   │   └── users.controller.js     # listado administrativo
 │   ├── services/
-│   │   ├── events.service.js
-│   │   └── sessions.service.js     # helper de error duplicado de MongoDB
+│   │   ├── events.service.js       # validación de propiedad organizer/admin
+│   │   ├── sessions.service.js     # helper de error duplicado de MongoDB
+│   │   └── users.service.js        # usuarios públicos para admin
 │   ├── repositories/
 │   │   ├── events.repository.js
 │   │   └── users.repository.js
 │   ├── dao/
-│   │   ├── events.dao.js           # consultas Mongoose con paginación
+│   │   ├── events.dao.js           # consultas Mongoose con paginación y CRUD
 │   │   └── users.dao.js            # consultas Mongoose (incluye password para login)
 │   ├── models/
 │   │   ├── User.js                 # esquema, roles y serialización pública
@@ -129,7 +135,8 @@ proyecto-eventos/
 │   ├── middlewares/
 │   │   ├── notFound.js
 │   │   ├── methodNotAllowed.js
-│   │   ├── auth.middleware.js      # alias de la estrategia current
+│   │   ├── auth.middleware.js      # estrategia current: 401 sin sesión
+│   │   ├── authorize.middleware.js # roles permitidos: 403 sin permiso
 │   │   └── errorHandler.js
 │   └── utils/
 │       ├── asyncHandler.js
@@ -139,6 +146,7 @@ proyecto-eventos/
 │       └── validation.js           # email, normalización y mínimos
 ├── test/
 │   ├── app.test.js
+│   ├── authorization.test.js
 │   ├── db.test.js
 │   ├── env.test.js
 │   ├── errorHandler.test.js
@@ -189,6 +197,47 @@ Puntos clave de la organización:
 - El archivo queda preparado para providers externos: para sumar Google, GitHub,
   etc. se agrega otra estrategia y su `passport.use(...)` en
   `passport.config.js`, sin tocar `app.js` ni las rutas existentes.
+
+## Roles y autorización
+
+Roles disponibles en `User.role`: `user` (por defecto), `organizer` y `admin`.
+El registro público siempre crea `user`; el rol del body se ignora, por lo que
+nadie puede autoasignarse `organizer` o `admin` desde `POST /api/sessions/register`.
+
+### Matriz de permisos
+
+| Acción | `user` | `organizer` | `admin` |
+|--------|:------:|:-----------:|:-------:|
+| Consultar eventos publicados (`GET /api/events`) | ✅ | ✅ | ✅ |
+| Crear eventos (`POST /api/events`) | ❌ | ✅ | ✅ |
+| Modificar/cancelar eventos propios (`PATCH`/`DELETE /api/events/:id`) | ❌ | ✅ (solo propios) | ✅ (cualquiera) |
+| Modificar cualquier evento | ❌ | ❌ | ✅ |
+| Ver todos los usuarios (`GET /api/users`) | ❌ | ❌ | ✅ |
+
+### Middlewares
+
+- `auth.middleware.js`: ejecuta la estrategia `current` de Passport, valida el
+  JWT de la cookie `currentUser` y deja `{ id, email, role }` en `req.user`.
+  Responde **401** si no hay cookie o el token es inválido o expiró.
+- `authorize.middleware.js`: recibe los roles permitidos
+  (`authorize("organizer", "admin")`) y compara con `req.user.role`. Responde
+  **403** si el usuario está autenticado pero su rol no está permitido.
+
+La diferencia es deliberada:
+
+| Situación | Código | Mensaje |
+|-----------|--------|---------|
+| No hay sesión válida | **401** | `No autenticado` |
+| Hay sesión pero el rol no alcanza | **403** | `No tenés permisos para realizar esta acción` |
+
+### Propiedad de recursos
+
+Crear un evento toma el `organizer` del JWT, nunca del body. Para modificar o
+eliminar:
+
+- `organizer`: solo puede operar sobre eventos donde `organizer === req.user.id`.
+- `admin`: puede operar sobre cualquier evento.
+- Si un `organizer` intenta modificar un evento ajeno, recibe **403**.
 
 ## Modelo User
 
@@ -274,16 +323,51 @@ routes/*.router.js
 
 ## Rutas disponibles
 
-| Método | Ruta                       | Descripción                        | Respuesta                                        |
+| Método | Ruta                       | Descripción                        | Acceso / Respuesta                               |
 |--------|----------------------------|------------------------------------|--------------------------------------------------|
-| GET    | `/api/health`              | Estado del servidor                | `200 {"status":"ok","message":"Servidor activo"}` |
-| GET    | `/api/health/ready`        | Readiness: conexión a MongoDB      | `200` conectada / `503` sin base                 |
-| GET    | `/api/events`              | Eventos persistidos, por fecha     | `200 {"status":"success","payload":[...]}`        |
-| GET    | `/api/sessions`            | Estructura inicial, sin auth       | `200 {"status":"success","payload":[]}`           |
-| POST   | `/api/sessions/register`   | Registro público de usuario        | `201` con el usuario público                     |
-| POST   | `/api/sessions/login`      | Login y cookie `currentUser`       | `200` + cookie `HttpOnly`                        |
-| GET    | `/api/sessions/current`    | Usuario autenticado (protegida)    | `200` con `{ id, email, role }` / `401`          |
-| POST   | `/api/sessions/logout`     | Cierra sesión y borra la cookie    | `200 {"status":"success","message":"Sesión cerrada"}` |
+| GET    | `/api/health`              | Estado del servidor                | Público: `200 {"status":"ok","message":"Servidor activo"}` |
+| GET    | `/api/health/ready`        | Readiness: conexión a MongoDB      | Público: `200` conectada / `503` sin base        |
+| GET    | `/api/events`              | Eventos persistidos, por fecha     | Público: `200 {"status":"success","payload":[...]}` |
+| POST   | `/api/events`              | Crear evento                       | `organizer`/`admin`: `201`; `user`: `403`; sin sesión: `401` |
+| PATCH  | `/api/events/:id`          | Modificar evento                   | Dueño o `admin`: `200`; ajeno: `403`             |
+| DELETE | `/api/events/:id`          | Eliminar evento                    | Dueño o `admin`: `200`; ajeno: `403`             |
+| GET    | `/api/users`               | Listar usuarios                    | Solo `admin`: `200`; autenticado sin rol: `403`; sin sesión: `401` |
+| GET    | `/api/sessions`            | Estructura inicial, sin auth       | Público: `200 {"status":"success","payload":[]}` |
+| POST   | `/api/sessions/register`   | Registro público de usuario        | Público: `201` con el usuario público            |
+| POST   | `/api/sessions/login`      | Login y cookie `currentUser`       | Público: `200` + cookie `HttpOnly`               |
+| GET    | `/api/sessions/current`    | Usuario autenticado (protegida)    | Autenticado: `200` con `{ id, email, role }` / `401` |
+| POST   | `/api/sessions/logout`     | Cierra sesión y borra la cookie    | Público: `200 {"status":"success","message":"Sesión cerrada"}` |
+
+### Ejemplos de autorización
+
+`POST /api/events` con rol `user` (autenticado, sin permiso) → **403**:
+
+```json
+{ "status": "error", "message": "No tenés permisos para realizar esta acción" }
+```
+
+`POST /api/events` con rol `organizer` o `admin` → **201**:
+
+```json
+{
+  "status": "success",
+  "payload": {
+    "id": "6690...",
+    "title": "Congreso Tech 2026",
+    "organizer": "665f2a...",
+    "status": "draft"
+  }
+}
+```
+
+Ruta privada sin cookie → **401**:
+
+```json
+{ "status": "error", "message": "No autenticado" }
+```
+
+`GET /api/users` con rol `organizer` → **403**; con `admin` → **200** con la
+lista de usuarios públicos (sin `password`).
 
 ## POST /api/sessions/login
 
@@ -480,7 +564,31 @@ curl -i -b cookies.txt -c cookies.txt -X POST http://localhost:3000/api/sessions
 curl -i -X POST http://localhost:3000/api/sessions/login \
   -H "Content-Type: application/json" \
   -d '{"email":"ana@mail.com","password":"Incorrecta123"}'
+
+# Crear evento con rol user (responde 403)
+curl -i -b cookies.txt -X POST http://localhost:3000/api/events \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Congreso Tech 2026","date":"2026-11-15T18:00:00Z","capacity":100}'
+
+# Sin cookie, cualquier ruta privada responde 401
+curl -i -X POST http://localhost:3000/api/events \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Congreso Tech 2026","date":"2026-11-15T18:00:00Z","capacity":100}'
+
+# Listar usuarios como admin (responde 200); como organizer/user, 403
+curl -i -b cookies.txt http://localhost:3000/api/users
 ```
+
+Para probar `organizer` y `admin`, promové una cuenta desde `mongosh` (en
+producción esto lo haría un admin desde una ruta específica):
+
+```js
+use eventos
+db.users.updateOne({ email: "ana@mail.com" }, { $set: { role: "organizer" } })
+```
+
+Después hay que volver a iniciar sesión para que el JWT incluya el nuevo rol.
+`admin` se asigna igual con `role: "admin"`.
 
 ### Verificar que la contraseña está hasheada en MongoDB
 
@@ -510,6 +618,12 @@ El documento muestra un valor como
 - Se rechazan contraseñas de más de 72 bytes para evitar el truncamiento
   silencioso de bcrypt.
 - El rol del registro público es fijo (`user`); no se acepta desde el body.
+- La autorización se resuelve en `authorize.middleware.js` con roles permitidos;
+  las rutas no comparan roles hardcodeados.
+- La creación de eventos toma `organizer` del JWT y la modificación/eliminación
+  valida propiedad: `organizer` solo lo propio, `admin` cualquiera.
+- Se distingue **401** (sin sesión válida) de **403** (sesión válida sin
+  permiso) y ninguno se responde como 500.
 - El email se normaliza y el índice único evita duplicados incluso ante dos
   peticiones simultáneas (se traduce el error `E11000` a 409).
 - La comparación de contraseñas usa `verifyPassword` (bcrypt) y nunca compara
@@ -527,5 +641,5 @@ El documento muestra un valor como
 
 ## Próximas entregas
 
-Roles y autorización por recurso, CRUD de eventos, inscripciones, control de
-cupos, notificaciones y estrategias externas de Passport (Google, GitHub).
+Inscripciones, control de cupos, notificaciones, administración de roles desde
+la API y estrategias externas de Passport (Google, GitHub).

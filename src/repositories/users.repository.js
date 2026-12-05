@@ -11,3 +11,7 @@ export async function findByEmailWithPassword(email) {
 export async function createUser(userData) {
   return usersDao.create(userData);
 }
+
+export async function findAll() {
+  return usersDao.findAll();
+}

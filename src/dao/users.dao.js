@@ -16,3 +16,7 @@ export async function create(userData) {
   const user = await User.create(userData);
   return user.toObject();
 }
+
+export async function findAll() {
+  return User.find().sort({ email: 1 }).lean();
+}

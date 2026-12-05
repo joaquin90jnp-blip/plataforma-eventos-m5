@@ -67,16 +67,16 @@ describe("API", () => {
   });
 
   it("un método no soportado responde 405 con Allow", async () => {
-    const res = await request(app).post("/api/events").send({});
+    const res = await request(app).put("/api/events").send({});
     assert.equal(res.status, 405);
-    assert.equal(res.headers.allow, "GET, HEAD");
+    assert.equal(res.headers.allow, "GET, HEAD, POST");
     assert.equal(res.body.status, "error");
   });
 
   it("OPTIONS responde 204 con Allow", async () => {
     const res = await request(app).options("/api/events");
     assert.equal(res.status, 204);
-    assert.equal(res.headers.allow, "GET, HEAD");
+    assert.equal(res.headers.allow, "GET, HEAD, POST");
   });
 
   it("un cuerpo demasiado grande responde 413 en español", async () => {

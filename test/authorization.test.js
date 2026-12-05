@@ -246,4 +246,34 @@ describe("Propiedad de eventos", () => {
     assert.equal(res.status, 404);
     assert.equal(res.body.message, "Evento no encontrado");
   });
+
+  it("responde 400 con datos de evento inválidos", async () => {
+    const { agent } = await createSession(
+      "organizer",
+      "organizer@mail.com",
+    );
+
+    const res = await agent.post("/api/events").send({
+      title: "AB",
+      date: "no-es-fecha",
+      capacity: 0,
+    });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.body.message, "Datos inválidos");
+  });
+
+  it("responde 400 con un id de evento inválido", async () => {
+    const { agent } = await createSession(
+      "organizer",
+      "organizer@mail.com",
+    );
+
+    const res = await agent
+      .patch("/api/events/no-es-un-id")
+      .send({ title: "Válido" });
+
+    assert.equal(res.status, 400);
+    assert.equal(res.body.message, "Datos inválidos");
+  });
 });

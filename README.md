@@ -86,14 +86,15 @@ npm test
 
 Cubre salud y eventos (GET desde MongoDB), validación del puerto y de la
 conexión, JSON inválido, registro, login, JWT, cookie, ruta protegida y logout.
-Incluye 86 tests: registro y normalización de email, duplicados y rol forzado,
+Incluye 88 tests: registro y normalización de email, duplicados y rol forzado,
 contraseña hasheada, login correcto e incorrecto, mensaje genérico de
 credenciales, cookie `HttpOnly`/`SameSite=Lax`/`Max-Age`, `/current` con y sin
 cookie, token manipulado y expirado, logout, registro de las estrategias de
 Passport, autorización 401/403, creación de eventos por rol, ruta admin de
-usuarios, propiedad de eventos (organizer propio vs admin), paginación de
-eventos y validaciones de ambos modelos. Los tests levantan un MongoDB efímero
-con `mongodb-memory-server`; no requieren una base local.
+usuarios, propiedad de eventos (organizer propio vs admin), errores 400 por
+datos inválidos, 404 por evento inexistente, 401/403, paginación de eventos y
+validaciones de ambos modelos. Los tests levantan un MongoDB efímero con
+`mongodb-memory-server`; no requieren una base local.
 
 El workflow `.github/workflows/tests.yml` corre la suite en cada push y pull
 request.

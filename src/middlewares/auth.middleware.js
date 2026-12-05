@@ -1,26 +1,10 @@
-import { verifyToken } from "../utils/jwt.js";
+import passport from "passport";
+import { AUTH_COOKIE } from "../config/passport.config.js";
 
-export const AUTH_COOKIE = "currentUser";
+export { AUTH_COOKIE };
 
 /**
- * Lee la cookie currentUser, verifica el JWT y guarda el payload en req.user.
- * Responde 401 si no hay cookie o el token es inválido o expiró.
+ * Middleware de la estrategia 'current' para proteger rutas.
+ * Toda la validación del JWT vive en config/passport.config.js.
  */
-export function auth(req, res, next) {
-  const token = req.cookies?.[AUTH_COOKIE];
-
-  if (!token) {
-    return res
-      .status(401)
-      .json({ status: "error", message: "No autenticado" });
-  }
-
-  try {
-    req.user = verifyToken(token);
-    return next();
-  } catch {
-    return res
-      .status(401)
-      .json({ status: "error", message: "No autenticado" });
-  }
-}
+export const auth = passport.authenticate("current", { session: false });

@@ -1,10 +1,6 @@
-import {
-  loginUser,
-  registerUser,
-} from "../services/sessions.service.js";
-import { auth, AUTH_COOKIE } from "../middlewares/auth.middleware.js";
 import { env } from "../config/env.js";
-import { asyncHandler } from "../utils/asyncHandler.js";
+import { AUTH_COOKIE } from "../config/passport.config.js";
+import { signToken } from "../utils/jwt.js";
 
 const COOKIE_MAX_AGE_MS = 3_600_000;
 
@@ -21,24 +17,31 @@ export function placeholder(_req, res) {
   res.status(200).json({ status: "success", payload: [] });
 }
 
-export const register = asyncHandler(async (req, res) => {
-  const payload = await registerUser(req.body);
-  res.status(201).json({ status: "success", payload });
-});
+/**
+ * req.user lo completa la estrategia 'register' de Passport.
+ */
+export function register(req, res) {
+  res.status(201).json({ status: "success", payload: req.user });
+}
 
-export const login = asyncHandler(async (req, res) => {
-  const { token } = await loginUser(req.body);
+/**
+ * req.user lo completa la estrategia 'login'. El controller, no la
+ * estrategia, firma el JWT y setea la cookie HttpOnly.
+ */
+export function login(req, res) {
+  const { id, email, role } = req.user;
+  const token = signToken({ id, email, role });
   res.cookie(AUTH_COOKIE, token, cookieOptions());
   res.status(200).json({ status: "success", message: "Login correcto" });
-});
+}
 
-export const current = [
-  auth,
-  (req, res) => {
-    const { id, email, role } = req.user;
-    res.status(200).json({ status: "success", payload: { id, email, role } });
-  },
-];
+/**
+ * req.user lo completa la estrategia 'current' a partir del JWT.
+ */
+export function current(req, res) {
+  const { id, email, role } = req.user;
+  res.status(200).json({ status: "success", payload: { id, email, role } });
+}
 
 export function logout(_req, res) {
   const { maxAge: _maxAge, ...options } = cookieOptions();

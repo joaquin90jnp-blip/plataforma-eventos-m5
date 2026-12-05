@@ -4,15 +4,18 @@ API REST para la gestión de eventos y sus inscripciones. La primera
 pre-entrega estableció la base arquitectónica (Express, configuración por
 variables de entorno y separación por capas). La segunda sumó el registro
 seguro de usuarios (validación, email normalizado, bcrypt, MongoDB) y el
-modelado de eventos con persistencia real detrás del DAO. Esta tercera
-pre-entrega completa la autenticación: login con bcrypt, JWT firmado con una
-clave secreta, cookie `HttpOnly`, ruta protegida `/current` y logout.
+modelado de eventos con persistencia real detrás del DAO. La tercera completó
+la autenticación: login con bcrypt, JWT firmado con una clave secreta, cookie
+`HttpOnly`, ruta protegida `/current` y logout. Esta cuarta pre-entrega
+refactoriza esa autenticación con **Passport.js**: las estrategias `register`,
+`login` y `current` viven centralizadas en `src/config/passport.config.js`, sin
+cambiar el contrato externo de la API.
 
 ## Temática
 
 Plataforma de eventos e inscripciones: difusión de eventos, gestión de cupos y
-registro de participantes. Las próximas entregas incorporan login, JWT,
-cookies, Passport, roles y autorización.
+registro de participantes. Las próximas entregas incorporan roles, autorización
+por recurso, inscripciones y estrategias externas de Passport.
 
 ## Tecnologías
 
@@ -20,6 +23,7 @@ cookies, Passport, roles y autorización.
 - Express 4
 - MongoDB + Mongoose
 - bcryptjs (hash y comparación de contraseñas)
+- Passport.js (estrategias de autenticación)
 - jsonwebtoken (firma y verificación de JWT)
 - cookie-parser (lectura de la cookie de sesión)
 - dotenv
@@ -34,8 +38,8 @@ cookies, Passport, roles y autorización.
 ## Instalación
 
 ```bash
-git clone https://github.com/joaquin90jnp-blip/plataforma-eventos-m3.git
-cd plataforma-eventos-m3
+git clone https://github.com/joaquin90jnp-blip/plataforma-eventos-m4.git
+cd plataforma-eventos-m4
 npm install
 ```
 
@@ -80,12 +84,13 @@ npm test
 
 Cubre salud y eventos (GET desde MongoDB), validación del puerto y de la
 conexión, JSON inválido, registro, login, JWT, cookie, ruta protegida y logout.
-Incluye 70 tests: registro y normalización de email, duplicados y rol forzado,
+Incluye 73 tests: registro y normalización de email, duplicados y rol forzado,
 contraseña hasheada, login correcto e incorrecto, mensaje genérico de
 credenciales, cookie `HttpOnly`/`SameSite=Lax`/`Max-Age`, `/current` con y sin
-cookie, token manipulado y expirado, logout, paginación de eventos y
-validaciones de ambos modelos. Los tests levantan un MongoDB efímero con
-`mongodb-memory-server`; no requieren una base local.
+cookie, token manipulado y expirado, logout, registro de las estrategias de
+Passport, paginación de eventos y validaciones de ambos modelos. Los tests
+levantan un MongoDB efímero con `mongodb-memory-server`; no requieren una base
+local.
 
 El workflow `.github/workflows/tests.yml` corre la suite en cada push y pull
 request.
@@ -95,22 +100,23 @@ request.
 ```
 proyecto-eventos/
 ├── src/
-│   ├── app.js                      # configura Express y monta routers (no escucha)
+│   ├── app.js                      # Express, cookie-parser y passport.initialize()
 │   ├── server.js                   # conecta MongoDB, levanta el servidor y maneja cierre
 │   ├── config/
 │   │   ├── env.js                  # carga dotenv y valida variables
-│   │   └── db.js                   # conexión/desconexión con Mongoose
+│   │   ├── db.js                   # conexión/desconexión con Mongoose
+│   │   └── passport.config.js      # estrategias register, login y current
 │   ├── routes/
 │   │   ├── health.router.js
 │   │   ├── events.router.js
-│   │   └── sessions.router.js      # register, login, current y logout
+│   │   └── sessions.router.js      # delega en Passport y logout directo
 │   ├── controllers/
 │   │   ├── health.controller.js
 │   │   ├── events.controller.js
-│   │   └── sessions.controller.js  # traduce HTTP ↔ service y setea/borra la cookie
+│   │   └── sessions.controller.js  # genera el JWT y setea/borra la cookie
 │   ├── services/
 │   │   ├── events.service.js
-│   │   └── sessions.service.js     # registro y validación de credenciales
+│   │   └── sessions.service.js     # helper de error duplicado de MongoDB
 │   ├── repositories/
 │   │   ├── events.repository.js
 │   │   └── users.repository.js
@@ -123,7 +129,7 @@ proyecto-eventos/
 │   ├── middlewares/
 │   │   ├── notFound.js
 │   │   ├── methodNotAllowed.js
-│   │   ├── auth.middleware.js      # lee la cookie y verifica el JWT
+│   │   ├── auth.middleware.js      # alias de la estrategia current
 │   │   └── errorHandler.js
 │   └── utils/
 │       ├── asyncHandler.js
@@ -140,6 +146,7 @@ proyecto-eventos/
 │   ├── hash.test.js
 │   ├── health.test.js
 │   ├── jwt.test.js
+│   ├── passport.test.js
 │   ├── register.test.js
 │   ├── session-auth.test.js
 │   └── validation.test.js
@@ -152,9 +159,36 @@ proyecto-eventos/
 └── README.md
 ```
 
-Flujo de una petición: `routes` → `controllers` → `services` →
-`repositories` → `dao` → `models`. La ruta solo enruta; el controller traduce
-HTTP; el service valida y aplica reglas; repository y dao acceden a los datos.
+Flujo de una petición: `routes` → `Passport` (estrategia) → `controllers` →
+`repositories` → `dao` → `models`. La ruta solo enruta y delega la
+autenticación; la estrategia valida y deja el usuario en `req.user`; el
+controller traduce HTTP; repository y dao acceden a los datos.
+
+## Autenticación con Passport
+
+Passport se inicializa una sola vez en `app.js` con `passport.initialize()`.
+Las estrategias están centralizadas en `src/config/passport.config.js`; ninguna
+vive en `app.js` ni en las rutas.
+
+| Estrategia | Ruta | Qué hace | Quién responde |
+|------------|------|----------|----------------|
+| `register` | `POST /api/sessions/register` | Valida campos, normaliza email, aplica bcrypt, controla duplicados y fuerza rol `user` | Controller: `201` con usuario público |
+| `login` | `POST /api/sessions/login` | Busca al usuario, compara contraseña con bcrypt y devuelve el usuario público | Controller: firma el JWT y setea la cookie |
+| `current` | `GET /api/sessions/current` | Lee la cookie `currentUser`, verifica el JWT y deja `{ id, email, role }` en `req.user` | Controller: `200` con el payload |
+
+Puntos clave de la organización:
+
+- La estrategia **no** genera el JWT. Tras `passport.authenticate('login', ...)`,
+  el controller de login llama a `signToken` y setea la cookie `currentUser`.
+- Los errores de validación y de credenciales viajan como `error` de Passport
+  con `httpError`; el `errorHandler` existente conserva el JSON y los códigos
+  400/401/409 de la API.
+- `logout` no pasa por Passport: solo elimina la cookie.
+- `src/middlewares/auth.middleware.js` es un alias de la estrategia `current`
+  para proteger otras rutas sin duplicar validación.
+- El archivo queda preparado para providers externos: para sumar Google, GitHub,
+  etc. se agrega otra estrategia y su `passport.use(...)` en
+  `passport.config.js`, sin tocar `app.js` ni las rutas existentes.
 
 ## Modelo User
 
@@ -293,8 +327,9 @@ email o la contraseña.
 
 ## GET /api/sessions/current
 
-Ruta protegida por `middlewares/auth.middleware.js`. El middleware lee la
-cookie `currentUser`, verifica el JWT y guarda su payload en `req.user`.
+Ruta protegida por la estrategia `current` de Passport (expuesta como
+`middlewares/auth.middleware.js`). La estrategia lee la cookie `currentUser`,
+verifica el JWT y guarda su payload público en `req.user`.
 
 ### Request
 
@@ -466,7 +501,10 @@ El documento muestra un valor como
 
 - La contraseña se hashea con bcrypt (10 rondas) en `utils/hash.js` antes de
   llegar al dao; la base solo guarda el hash.
-- El hash se genera en el service, no en la ruta ni en el modelo.
+- El hash se genera dentro de la estrategia `register`, no en la ruta ni en el
+  modelo.
+- La validación de registro y login está centralizada en las estrategias de
+  Passport (`config/passport.config.js`); las rutas solo delegan.
 - `password` tiene `select: false` y se elimina en `toJSON` y `toObject`; la
   respuesta usa un presenter explícito.
 - Se rechazan contraseñas de más de 72 bytes para evitar el truncamiento
@@ -482,12 +520,12 @@ El documento muestra un valor como
   según `JWT_EXPIRES_IN`. El payload solo contiene `id`, `email` y `role`.
 - La cookie es `HttpOnly` (no accesible desde JavaScript), `SameSite=Lax`
   (mitiga CSRF en navegaciones cruzadas) y `Secure` en producción.
-- El middleware de autenticación no consulta la base: valida la firma y la
+- La estrategia `current` no consulta la base: valida la firma y la
   expiración del token antes de exponer `req.user`.
 - Logout invalida la sesión del navegador borrando la cookie `currentUser`.
 - `.env`, `node_modules` y logs están excluidos por `.gitignore`.
 
 ## Próximas entregas
 
-Passport, roles y autorización por recurso, CRUD de eventos, inscripciones,
-control de cupos y notificaciones.
+Roles y autorización por recurso, CRUD de eventos, inscripciones, control de
+cupos, notificaciones y estrategias externas de Passport (Google, GitHub).

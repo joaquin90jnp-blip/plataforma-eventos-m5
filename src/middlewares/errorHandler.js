@@ -15,14 +15,21 @@ function isMongooseInputError(err) {
   return err?.name === "ValidationError" || err?.name === "CastError";
 }
 
-export function errorHandler(err, req, res, next) {
+export function errorHandler(err, _req, res, next) {
   if (res.headersSent) return next(err);
 
-  const status = isMongooseInputError(err)
-    ? 400
-    : Number.isInteger(err.status) && err.status >= 400 && err.status <= 599
-      ? err.status
-      : 500;
+  let status;
+  if (isMongooseInputError(err)) {
+    status = 400;
+  } else if (
+    Number.isInteger(err.status) &&
+    err.status >= 400 &&
+    err.status <= 599
+  ) {
+    status = err.status;
+  } else {
+    status = 500;
+  }
 
   if (status >= 500 && env.NODE_ENV !== "test") {
     console.error(err);

@@ -12,7 +12,6 @@ const userSchema = new mongoose.Schema(
       unique: true,
       lowercase: true,
       trim: true,
-      index: true,
     },
     password: { type: String, required: true, select: false },
     role: {
@@ -29,14 +28,14 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.set("toJSON", {
-  transform(doc, ret) {
+  transform(_doc, ret) {
     delete ret.password;
     return ret;
   },
 });
 
 userSchema.set("toObject", {
-  transform(doc, ret) {
+  transform(_doc, ret) {
     delete ret.password;
     return ret;
   },

@@ -1,5 +1,10 @@
 import * as usersRepository from "../repositories/users.repository.js";
-import { hashPassword, isPasswordTooLong } from "../utils/hash.js";
+import {
+  hashPassword,
+  isPasswordTooLong,
+  verifyPassword,
+} from "../utils/hash.js";
+import { signToken } from "../utils/jwt.js";
 import { toPublicUser } from "../models/User.js";
 import { httpError } from "../utils/httpError.js";
 import {
@@ -64,6 +69,37 @@ export async function registerUser(input) {
     }
     throw error;
   }
+}
+
+/**
+ * Valida credenciales y devuelve un JWT con { id, email, role }.
+ * Ante cualquier fallo de credenciales el mensaje es siempre el mismo.
+ */
+export async function loginUser(input) {
+  const { email, password } = input ?? {};
+
+  if (isEmptyValue(email) || isEmptyValue(password)) {
+    throw httpError(400, "Email y contraseña son obligatorios");
+  }
+
+  const normalizedEmail = normalizeEmail(email);
+  const user = await usersRepository.findByEmailWithPassword(normalizedEmail);
+
+  const passwordMatches =
+    user &&
+    (await verifyPassword(String(password), user.password));
+
+  if (!passwordMatches) {
+    throw httpError(401, "Credenciales inválidas");
+  }
+
+  const token = signToken({
+    id: String(user._id),
+    email: user.email,
+    role: user.role,
+  });
+
+  return { token, user: toPublicUser(user) };
 }
 
 export function isDuplicateEmailError(error) {

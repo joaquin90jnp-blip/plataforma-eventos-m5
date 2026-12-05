@@ -2,9 +2,11 @@
 
 API REST para la gestión de eventos y sus inscripciones. La primera
 pre-entrega estableció la base arquitectónica (Express, configuración por
-variables de entorno y separación por capas). Esta segunda pre-entrega suma el
-registro seguro de usuarios (validación, email normalizado, bcrypt, MongoDB) y
-completa el modelado de eventos con persistencia real detrás del DAO.
+variables de entorno y separación por capas). La segunda sumó el registro
+seguro de usuarios (validación, email normalizado, bcrypt, MongoDB) y el
+modelado de eventos con persistencia real detrás del DAO. Esta tercera
+pre-entrega completa la autenticación: login con bcrypt, JWT firmado con una
+clave secreta, cookie `HttpOnly`, ruta protegida `/current` y logout.
 
 ## Temática
 
@@ -17,9 +19,11 @@ cookies, Passport, roles y autorización.
 - Node.js 20.19+ (ESM, `import`/`export`)
 - Express 4
 - MongoDB + Mongoose
-- bcryptjs (hash de contraseñas)
+- bcryptjs (hash y comparación de contraseñas)
+- jsonwebtoken (firma y verificación de JWT)
+- cookie-parser (lectura de la cookie de sesión)
 - dotenv
-- `node:test` + Supertest (los tests de registro usan `mongodb-memory-server`)
+- `node:test` + Supertest (los tests usan `mongodb-memory-server`)
 
 ## Requisitos
 
@@ -30,8 +34,8 @@ cookies, Passport, roles y autorización.
 ## Instalación
 
 ```bash
-git clone https://github.com/joaquin90jnp-blip/plataforma-eventos-m2.git
-cd plataforma-eventos-m2
+git clone https://github.com/joaquin90jnp-blip/plataforma-eventos-m3.git
+cd plataforma-eventos-m3
 npm install
 ```
 
@@ -48,7 +52,12 @@ cp .env.example .env
 | `PORT`       | No          | `3000`            | Puerto del servidor (entero entre 1 y 65535)             |
 | `NODE_ENV`   | No          | `development`     | Entorno de ejecución                                    |
 | `MONGO_URL`  | Sí          | vacío             | Cadena de conexión a MongoDB                             |
-| `JWT_SECRET` | No          | vacío             | Reservada para la próxima entrega (login con JWT)        |
+| `JWT_SECRET` | Sí (salvo test) | vacío         | Clave secreta usada para firmar y verificar los JWT      |
+| `JWT_EXPIRES_IN` | No      | `1h`              | Expiración del JWT (formato de `jsonwebtoken`: `1h`, `2d`, `3600`) |
+
+`JWT_SECRET` debe ser una cadena larga y aleatoria; nunca se escribe en el
+código. El servidor no firma tokens si falta. En `NODE_ENV=test` se usa una
+clave efímera para poder correr la suite sin `.env`.
 
 El archivo `.env` está excluido de Git. Nunca subir credenciales al repositorio.
 
@@ -70,12 +79,13 @@ npm test
 ```
 
 Cubre salud y eventos (GET desde MongoDB), validación del puerto y de la
-conexión, JSON inválido, registro completo y modelo de eventos. Incluye 54
-tests: éxito, normalización de email, campos faltantes, email inválido,
-contraseña corta o mayor a 72 bytes, email duplicado, rol forzado a `user`,
-contraseña hasheada en la base, respuesta sin datos sensibles, paginación de
-eventos y validaciones de ambos modelos. Los tests levantan un MongoDB efímero
-con `mongodb-memory-server`; no requieren una base local.
+conexión, JSON inválido, registro, login, JWT, cookie, ruta protegida y logout.
+Incluye 70 tests: registro y normalización de email, duplicados y rol forzado,
+contraseña hasheada, login correcto e incorrecto, mensaje genérico de
+credenciales, cookie `HttpOnly`/`SameSite=Lax`/`Max-Age`, `/current` con y sin
+cookie, token manipulado y expirado, logout, paginación de eventos y
+validaciones de ambos modelos. Los tests levantan un MongoDB efímero con
+`mongodb-memory-server`; no requieren una base local.
 
 El workflow `.github/workflows/tests.yml` corre la suite en cada push y pull
 request.
@@ -93,30 +103,32 @@ proyecto-eventos/
 │   ├── routes/
 │   │   ├── health.router.js
 │   │   ├── events.router.js
-│   │   └── sessions.router.js      # POST /api/sessions/register
+│   │   └── sessions.router.js      # register, login, current y logout
 │   ├── controllers/
 │   │   ├── health.controller.js
 │   │   ├── events.controller.js
-│   │   └── sessions.controller.js  # traduce HTTP ↔ service
+│   │   └── sessions.controller.js  # traduce HTTP ↔ service y setea/borra la cookie
 │   ├── services/
 │   │   ├── events.service.js
-│   │   └── sessions.service.js     # validación, normalización y reglas de registro
+│   │   └── sessions.service.js     # registro y validación de credenciales
 │   ├── repositories/
 │   │   ├── events.repository.js
 │   │   └── users.repository.js
 │   ├── dao/
 │   │   ├── events.dao.js           # consultas Mongoose con paginación
-│   │   └── users.dao.js            # consultas Mongoose
+│   │   └── users.dao.js            # consultas Mongoose (incluye password para login)
 │   ├── models/
 │   │   ├── User.js                 # esquema, roles y serialización pública
 │   │   └── Event.js                # esquema, estados y serialización pública
 │   ├── middlewares/
 │   │   ├── notFound.js
 │   │   ├── methodNotAllowed.js
+│   │   ├── auth.middleware.js      # lee la cookie y verifica el JWT
 │   │   └── errorHandler.js
 │   └── utils/
 │       ├── asyncHandler.js
-│       ├── hash.js                 # bcrypt reutilizable (registro y futuro login)
+│       ├── hash.js                 # bcrypt: hash y comparación
+│       ├── jwt.js                  # firmar/verificar JWT
 │       ├── httpError.js            # errores con status y mensaje público
 │       └── validation.js           # email, normalización y mínimos
 ├── test/
@@ -127,7 +139,9 @@ proyecto-eventos/
 │   ├── events.test.js
 │   ├── hash.test.js
 │   ├── health.test.js
+│   ├── jwt.test.js
 │   ├── register.test.js
+│   ├── session-auth.test.js
 │   └── validation.test.js
 ├── test-utils/
 │   └── mongo.js                    # MongoDB efímero para tests
@@ -233,6 +247,100 @@ routes/*.router.js
 | GET    | `/api/events`              | Eventos persistidos, por fecha     | `200 {"status":"success","payload":[...]}`        |
 | GET    | `/api/sessions`            | Estructura inicial, sin auth       | `200 {"status":"success","payload":[]}`           |
 | POST   | `/api/sessions/register`   | Registro público de usuario        | `201` con el usuario público                     |
+| POST   | `/api/sessions/login`      | Login y cookie `currentUser`       | `200` + cookie `HttpOnly`                        |
+| GET    | `/api/sessions/current`    | Usuario autenticado (protegida)    | `200` con `{ id, email, role }` / `401`          |
+| POST   | `/api/sessions/logout`     | Cierra sesión y borra la cookie    | `200 {"status":"success","message":"Sesión cerrada"}` |
+
+## POST /api/sessions/login
+
+Valida `email` y `password`, busca al usuario y compara la contraseña con el
+hash almacenado mediante bcrypt. Si las credenciales son correctas, firma un
+JWT con `{ id, email, role }` y lo guarda en la cookie `currentUser`.
+
+La cookie se envía con `httpOnly: true`, `sameSite: "lax"`, `maxAge: 3600000`
+(1 hora) y `secure: true` solo cuando `NODE_ENV=production`.
+
+### Request
+
+```json
+{
+  "email": "ana@mail.com",
+  "password": "Secreta123"
+}
+```
+
+### Response 200
+
+Incluye el header `Set-Cookie: currentUser=<jwt>; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax`.
+
+```json
+{
+  "status": "success",
+  "message": "Login correcto"
+}
+```
+
+### Errores
+
+| Situación                                   | Status | Body                                                        |
+|---------------------------------------------|--------|-------------------------------------------------------------|
+| Falta email o contraseña                    | 400    | `{"status":"error","message":"Email y contraseña son obligatorios"}` |
+| Email inexistente o contraseña incorrecta   | 401    | `{"status":"error","message":"Credenciales inválidas"}`     |
+| Método no permitido                         | 405    | `{"status":"error","message":"Método GET no permitido en /api/sessions/login"}` |
+
+El mensaje `Credenciales inválidas` es siempre el mismo: no revela si falló el
+email o la contraseña.
+
+## GET /api/sessions/current
+
+Ruta protegida por `middlewares/auth.middleware.js`. El middleware lee la
+cookie `currentUser`, verifica el JWT y guarda su payload en `req.user`.
+
+### Request
+
+```bash
+curl http://localhost:3000/api/sessions/current -b "currentUser=<jwt>"
+```
+
+### Response 200
+
+```json
+{
+  "status": "success",
+  "payload": {
+    "id": "665f2a...",
+    "email": "ana@mail.com",
+    "role": "user"
+  }
+}
+```
+
+### Response 401
+
+Se devuelve tanto si no hay cookie como si el token es inválido, fue
+manipulado o expiró.
+
+```json
+{
+  "status": "error",
+  "message": "No autenticado"
+}
+```
+
+## POST /api/sessions/logout
+
+Elimina la cookie `currentUser` y confirma la operación. No requiere body.
+
+### Response 200
+
+Incluye `Set-Cookie: currentUser=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; HttpOnly; SameSite=Lax`.
+
+```json
+{
+  "status": "success",
+  "message": "Sesión cerrada"
+}
+```
 
 ## POST /api/sessions/register
 
@@ -318,6 +426,25 @@ curl -i -X POST http://localhost:3000/api/sessions/register \
 curl -i -X POST http://localhost:3000/api/sessions/register \
   -H "Content-Type: application/json" \
   -d '{"first_name":"Ana"}'
+
+# Login: -c guarda la cookie currentUser en cookies.txt
+curl -i -c cookies.txt -X POST http://localhost:3000/api/sessions/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"ana@mail.com","password":"Secreta123"}'
+
+# Usuario autenticado: -b envía la cookie guardada (responde 200)
+curl -i -b cookies.txt http://localhost:3000/api/sessions/current
+
+# /current sin cookie (responde 401)
+curl -i http://localhost:3000/api/sessions/current
+
+# Logout: borra la cookie
+curl -i -b cookies.txt -c cookies.txt -X POST http://localhost:3000/api/sessions/logout
+
+# Login con contraseña incorrecta (responde 401 genérico)
+curl -i -X POST http://localhost:3000/api/sessions/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"ana@mail.com","password":"Incorrecta123"}'
 ```
 
 ### Verificar que la contraseña está hasheada en MongoDB
@@ -347,9 +474,20 @@ El documento muestra un valor como
 - El rol del registro público es fijo (`user`); no se acepta desde el body.
 - El email se normaliza y el índice único evita duplicados incluso ante dos
   peticiones simultáneas (se traduce el error `E11000` a 409).
+- La comparación de contraseñas usa `verifyPassword` (bcrypt) y nunca compara
+  texto plano.
+- El login responde siempre `Credenciales inválidas` ante cualquier fallo, para
+  no filtrar si existe una cuenta con ese email.
+- El JWT se firma en `utils/jwt.js` con `JWT_SECRET` desde el entorno y caduca
+  según `JWT_EXPIRES_IN`. El payload solo contiene `id`, `email` y `role`.
+- La cookie es `HttpOnly` (no accesible desde JavaScript), `SameSite=Lax`
+  (mitiga CSRF en navegaciones cruzadas) y `Secure` en producción.
+- El middleware de autenticación no consulta la base: valida la firma y la
+  expiración del token antes de exponer `req.user`.
+- Logout invalida la sesión del navegador borrando la cookie `currentUser`.
 - `.env`, `node_modules` y logs están excluidos por `.gitignore`.
 
 ## Próximas entregas
 
-Login, JWT y cookies, ruta `current`, Passport, roles y autorización, CRUD de
-eventos, inscripciones, control de cupos y notificaciones.
+Passport, roles y autorización por recurso, CRUD de eventos, inscripciones,
+control de cupos y notificaciones.

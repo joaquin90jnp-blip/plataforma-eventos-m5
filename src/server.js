@@ -5,7 +5,7 @@ import app from "./app.js";
 try {
   await connectDB(env.MONGO_URL);
 } catch (error) {
-  console.error(error.message);
+  console.error(error);
   process.exit(1);
 }
 
@@ -44,3 +44,8 @@ function shutdown(signal) {
 
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
+
+process.on("uncaughtException", (error) => {
+  console.error("Excepción no capturada:", error);
+  process.exit(1);
+});
